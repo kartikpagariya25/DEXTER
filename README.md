@@ -32,7 +32,7 @@ Dexter is different. Every scan runs through the **SAVR loop**:
 ```
    SCAN            ANALYZE          VERIFY              REFINE
 ┌──────────┐    ┌──────────┐    ┌──────────────┐    ┌──────────────┐
-│ 14 tools │───▶│ base     │───▶│ real agent   │───▶│ instruction- │
+│ 15 tools │───▶│ base     │───▶│ real agent   │───▶│ instruction- │
 │ + rules  │    │confidence│    │ reads code,  │    │ aware        │
 │          │    │ per rule │    │ checks       │    │ confidence   │
 │          │    │          │    │ entropy,     │    │ boost        │
@@ -48,7 +48,7 @@ Tool execution is **sandboxed when Docker is available**: every tool can run ins
 
 ## Demo codebase
 
-`demo/greenleaf-bank/` is a small, deliberately vulnerable codebase (not a real app — safe to scan repeatedly, offline, no authorization needed since it's local files only) covering every local rule and several tool categories: hardcoded JWT secret, CORS misconfiguration, SQL injection, dynamic command execution (JS + Python), TLS verification disabled, XSS, unquoted `.env` secrets, and an outdated npm dependency for Trivy.
+`demo/greenleaf-bank/` is a small, deliberately vulnerable codebase (not a real app — safe to scan repeatedly, offline, no authorization needed since it's local files only) covering every local rule and several tool categories: hardcoded JWT secret, CORS misconfiguration, SQL injection, dynamic command execution (JS + Python), TLS verification disabled, XSS, unquoted `.env` secrets, an outdated npm dependency for Trivy, a hardcoded LLM API key with unsafe eval/exec of model output, a misconfigured OpenAPI contract, and a hardening-gap `Dockerfile` for Checkov.
 
 ```bash
 dexter --target ./demo/greenleaf-bank -n --instruction "prioritize secrets and injection"
@@ -193,16 +193,19 @@ dexter --target http://host.docker.internal:5000 -n
 - [x] Broken-symlink / junction safety (a Linux venv's `lib64 -> lib` symlink used to crash the whole scan on Windows with `WinError 1920` — the ignore-list check now runs before the filesystem `stat()` call that could raise, with a try/except as a second line of defense)
 
 ### Integrated external tools
-14 tools total — see the [full table](#integrated-tools) for sandbox-vs-host status and gating.
+15 tools total — see the [full table](#integrated-tools) for sandbox-vs-host status and gating.
 - [x] **Semgrep**, **Bandit** — SAST
 - [x] **Gitleaks**, **Trufflehog** — secret scanning (Trufflehog additionally verifies whether a matched credential is still live against its provider's API)
 - [x] **Trivy** — dependency CVE scanning
 - [x] **Retire.js**, **ESLint** (security ruleset), **ast-grep** — frontend/structural SAST
+- [x] **Checkov** — IaC/container misconfiguration (Dockerfile, Kubernetes manifests, Terraform)
 - [x] **httpx**, **katana** — recon / tech fingerprinting / crawling *(authorization-gated)*
 - [x] **Nmap**, **Nuclei**, **Nikto**, **ffuf** — recon/DAST/content-discovery *(authorization-gated; host-installed only — not yet ported into the sandbox image, see [Roadmap](#roadmap))*
 - [x] **OWASP ZAP** — spider + passive scan by default, active scan opt-in *(authorization-gated, connects to an externally-run daemon; host-only)*
 - [x] **sqlmap** — real SQL injection confirmation, kept structurally outside the automatic scan path; only reachable via an explicit `dexter exploit` command with a named parameter
 - [x] **jwt_tool** — JWT weakness testing, same exploit-gating pattern as sqlmap; takes the token directly rather than a target+param
+- [x] **Local rules — LLM/agent security**: hardcoded LLM provider API keys, unsafe eval/exec of model output, shell execution built from model/tool-call output (OWASP Top 10 for LLM Applications)
+- [x] **Local rules — API security**: missing auth scheme, plaintext server URLs, API keys in query strings, unsecured admin/internal endpoints (OWASP API Security Top 10, extends the existing OpenAPI contract check)
 - [ ] **Metasploit** — deliberately not auto-wired; no generic "just run it" invocation exists for an exploit framework the way it does for the tools above
 
 ### Safety & authorization
@@ -311,6 +314,7 @@ DEXTER_LLM_KEYS=key-one,key-two,key-three
 | Retire.js | Frontend dependency CVEs | none | Yes |
 | ESLint | JS/TS SAST (security ruleset only) | none | Yes |
 | ast-grep | Structural pattern SAST | none | Yes |
+| Checkov | IaC/container misconfiguration (Dockerfile, Kubernetes, Terraform) | none | Yes |
 | httpx | Recon / tech fingerprint | authorization | Yes |
 | katana | Web crawler | authorization | Yes |
 | ffuf | Content discovery | authorization | No — host-only |
@@ -375,6 +379,8 @@ tests/                    65 tests, isolated from network/tool/Docker availabili
 - [ ] Browser-driven verification using the (already installable) Chromium/agent-browser sandbox tooling
 - [ ] Metasploit resource-script passthrough
 - [ ] Revisit the web dashboard (currently on `backup-web-platform`)
+- [ ] YAML OpenAPI/Swagger spec support for the API-security local rules (JSON-only today — no YAML parser dependency yet)
+- [ ] Port Checkov into the sandbox image build and verify (Docker unavailable to verify locally right now)
 
 ---
 

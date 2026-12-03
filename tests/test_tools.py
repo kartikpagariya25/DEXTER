@@ -509,3 +509,61 @@ def test_trivy_groups_cves_per_package(tmp_path, monkeypatch):
     assert findings[0].severity == "high"
     assert "3 known" in findings[0].title
     assert findings[0].line is None
+
+
+def test_checkov_registered_as_file_adapter():
+    assert tools.FILE_ADAPTERS["checkov"] is tools.run_checkov
+    assert "checkov" in tools.INSTALL_HINTS
+
+
+def test_checkov_skipped_for_url_target(monkeypatch):
+    monkeypatch.setattr(tools, "_which", lambda name: "/usr/bin/checkov")
+
+    assert tools.run_checkov("https://example.test") == []
+
+
+def test_checkov_parses_failed_checks(tmp_path, monkeypatch):
+    report = {
+        "check_type": "dockerfile",
+        "results": {
+            "failed_checks": [
+                {
+                    "check_id": "CKV_DOCKER_2",
+                    "check_name": "Ensure that HEALTHCHECK instructions have been added",
+                    "severity": "MEDIUM",
+                    "file_path": "/Dockerfile",
+                    "file_line_range": [1, 1],
+                    "resource": "Dockerfile.",
+                    "guideline": "https://docs.example/ckv-docker-2",
+                }
+            ]
+        },
+    }
+    monkeypatch.setattr(tools, "_which", lambda name: "/usr/bin/checkov")
+    monkeypatch.setattr(tools, "_run", lambda *a, **k: (0, json.dumps(report), ""))
+
+    findings = tools.run_checkov(str(tmp_path))
+
+    assert len(findings) == 1
+    assert findings[0].severity == "medium"
+    assert findings[0].source == "checkov"
+    assert findings[0].file == "/Dockerfile"
+    assert findings[0].line == 1
+    assert "dockerfile" in findings[0].category.lower()
+
+
+def test_checkov_handles_multi_framework_list_output(tmp_path, monkeypatch):
+    reports = [
+        {"check_type": "dockerfile", "results": {"failed_checks": []}},
+        {"check_type": "kubernetes", "results": {"failed_checks": [
+            {"check_id": "CKV_K8S_8", "check_name": "Liveness probe missing", "severity": None, "file_path": "/deploy.yaml", "file_line_range": [10, 10], "resource": "Deployment.app"}
+        ]}},
+    ]
+    monkeypatch.setattr(tools, "_which", lambda name: "/usr/bin/checkov")
+    monkeypatch.setattr(tools, "_run", lambda *a, **k: (0, json.dumps(reports), ""))
+
+    findings = tools.run_checkov(str(tmp_path))
+
+    assert len(findings) == 1
+    assert findings[0].severity == "medium"  # None severity falls back via _severity()'s default
+    assert "kubernetes" in findings[0].category.lower()

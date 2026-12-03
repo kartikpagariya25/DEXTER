@@ -55,6 +55,14 @@ RULES = [
     (re.compile(r"(?i)jwt\.sign\s*\([^,]+,\s*['\"][^'\"]+['\"]"), "Hardcoded JWT signing secret", "high", "The JWT signing secret is a literal string in source instead of a managed secret.", "Load the signing secret from environment variables or a secret manager, and use a high-entropy value.", "CWE-321", 8.3, 0.75),
     (re.compile(r"(?i)(cors\([^)]*origin\s*:\s*['\"]\*['\"]|access-control-allow-origin['\"]?\s*[:=]\s*['\"]\*['\"]|cors\([^)]*origin\s*:\s*true|allow_origin_regex\s*=\s*r?['\"][^'\"]*\.[*+][^'\"]*['\"]|allow_origins\s*=\s*\[?\s*['\"]\*['\"])"), "CORS wildcard / reflected origin", "medium", "Allowing any origin (or matching all origins via an overly broad regex) lets any website make authenticated cross-origin requests.", "Restrict CORS to an explicit allowlist of trusted origins — avoid wildcard origins and broad origin regexes, especially alongside allow_credentials.", "CWE-942", 6.5, 0.7),
     (re.compile(r"dangerouslySetInnerHTML"), "Potential XSS via unescaped HTML rendering", "high", "Rendering unsanitized content directly into the DOM can execute attacker-controlled scripts.", "Sanitize the content (e.g. DOMPurify) before rendering, or avoid raw HTML injection entirely.", "CWE-79", 7.6, 0.55),
+    # --- LLM / agentic application security (OWASP Top 10 for LLM Apps) ---
+    # Precise provider-prefix match, not a generic "secret" guess — far lower
+    # false-positive rate than the catch-all secret rule above, so it earns a
+    # higher base confidence and a critical severity (a live LLM key is
+    # direct financial exposure, not just a leaked credential).
+    (re.compile(r"\b(sk-ant-[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,})\b"), "Hardcoded LLM provider API key", "critical", "A literal OpenAI/Anthropic-style API key is embedded in source, letting anyone who reads this code run paid inference or exfiltrate data under this account.", "Move the key to an environment variable or secret manager and rotate it immediately — treat it as already compromised.", "CWE-798", 9.1, 0.9),
+    (re.compile(r"(?i)\b(eval|exec)\s*\(\s*(response|completion|llm_output|model_output|agent_output|ai_response|message\.content)\b"), "Unsafe execution of LLM-generated output", "high", "Model/agent output is passed directly into eval/exec, letting a prompt-injected or jailbroken response run arbitrary code.", "Never eval/exec model output. Parse it against a strict schema/allowlist and validate structure before acting on it.", "CWE-94", 8.8, 0.6),
+    (re.compile(r"(?i)\b(subprocess\.(run|call|Popen|check_output)|os\.system|child_process\.(exec|spawn))\s*\([^)]*\b(response|completion|llm_output|model_output|agent_output|tool_input|tool_call)\b"), "Agent tool call executes LLM output as a shell command", "high", "A shell/subprocess call is built from model or tool-call output, letting the model (or a prompt injection against it) run arbitrary commands on the host.", "Never pass raw model output to a shell. Use a fixed, allowlisted set of typed tool functions instead of shelling out to model text.", "CWE-78", 9.0, 0.55),
 ]
 
 # Applied only to genuine .env-style files (see _is_dotenv_file) — these are
@@ -106,17 +114,51 @@ def scan_source(root: Path) -> list[Finding]:
     return findings
 
 
+# Path fragments that mark an operation as administrative/internal rather
+# than a normal public endpoint — missing auth here is API5 (Broken Function
+# Level Authorization), not just an undocumented public operation, so it
+# gets a critical severity instead of medium.
+ADMIN_PATH_HINTS = ("/admin", "/internal", "/_internal", "/debug", "/management", "/actuator")
+
+
 def scan_contract(path: Path) -> list[Finding]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return []
     findings: list[Finding] = []
+
+    # API2: Broken Authentication — nothing in the spec requires callers to
+    # authenticate at all.
+    has_security_scheme = bool((raw.get("components") or {}).get("securitySchemes"))
+    if not has_security_scheme and not raw.get("security"):
+        findings.append(Finding("No authentication scheme declared for this API", "high", "API security", "The OpenAPI document declares no securitySchemes and no global security requirement — nothing in the spec enforces that callers authenticate.", str(path), "Define a securityScheme (API key, OAuth2 or HTTP bearer) and apply it globally or per-operation.", str(path), None, "CWE-306", 7.5, confidence=0.75))
+
+    # API8: Security Misconfiguration — a server entry served over plaintext.
+    for server in raw.get("servers", []):
+        url = server.get("url", "")
+        if url.startswith("http://"):
+            findings.append(Finding("API server declared over plaintext HTTP", "medium", "API security", f"Server entry '{url}' uses http:// instead of https://.", url, "Serve the API only over HTTPS and remove the plaintext server entry.", str(path), None, "CWE-319", 5.9, confidence=0.9))
+
+    # API8: an API-key scheme transmitted via query string ends up in logs,
+    # browser history and proxies — should be a header instead.
+    for scheme in (raw.get("components") or {}).get("securitySchemes", {}).values():
+        if scheme.get("type") == "apiKey" and scheme.get("in") == "query":
+            findings.append(Finding("API key accepted as a URL query parameter", "medium", "API security", f"Security scheme '{scheme.get('name', 'apiKey')}' is passed via query string, where it ends up in server logs, browser history and proxies.", str(scheme), "Accept the API key via a header (e.g. Authorization or a custom header) instead of a query parameter.", str(path), None, "CWE-598", 5.3, confidence=0.85))
+
     for endpoint, methods in raw.get("paths", {}).items():
+        is_admin_path = any(hint in endpoint.lower() for hint in ADMIN_PATH_HINTS)
         for method, operation in methods.items():
             if method.lower() not in {"get", "post", "put", "patch", "delete", "options", "head"}:
                 continue
-            if not operation.get("security", raw.get("security")):
+            if operation.get("security", raw.get("security")):
+                continue
+            # API5: Broken Function Level Authorization — an admin/internal
+            # operation with no security requirement is a much sharper risk
+            # than a generic undocumented public endpoint.
+            if is_admin_path:
+                findings.append(Finding("Administrative endpoint has no function-level authorization", "critical", "API security", f"{method.upper()} {endpoint} looks like an administrative/internal operation but declares no security requirement.", f"{method.upper()} {endpoint}", "Require a privileged auth scheme (e.g. admin-scoped OAuth2 or mTLS) on this operation and verify the role server-side, not just at the gateway.", str(path), None, "CWE-285", 8.5, confidence=0.8))
+            else:
                 findings.append(Finding("Undocumented public API operation", "medium", "API security", f"{method.upper()} {endpoint} has no declared security requirement.", "OpenAPI operation lacks a security field.", "Declare the required auth scheme and enforce it server-side.", str(path), None, "CWE-306", 5.3, confidence=0.85))
     return findings
 

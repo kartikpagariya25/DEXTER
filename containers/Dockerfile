@@ -64,7 +64,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # SAST / secrets / dependency tools (Python)
 # ---------------------------------------------------------------------------
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --break-system-packages semgrep bandit
+    pip install --break-system-packages semgrep bandit checkov
 
 # ---------------------------------------------------------------------------
 # All of these — gitleaks, trivy, trufflehog, httpx, katana, ffuf — are

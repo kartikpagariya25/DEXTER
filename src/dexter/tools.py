@@ -199,6 +199,44 @@ def run_gitleaks(target: str) -> list[Finding]:
     return findings
 
 
+def run_checkov(target: str) -> list[Finding]:
+    # IaC / container misconfiguration — Dockerfile, Kubernetes manifests,
+    # Terraform. Checkov auto-detects whichever frameworks are present in
+    # the target and silently finds nothing for the rest, so it's safe to
+    # run on any file/dir target unconditionally, the same as Semgrep.
+    binary = _which("checkov")
+    if not binary or not Path(target).is_dir():
+        return []
+    _, out, _ = _run([binary, "-d", target, "-o", "json", "--compact", "--quiet"], timeout=300)
+    try:
+        data = json.loads(out)
+    except json.JSONDecodeError:
+        return []
+    reports = data if isinstance(data, list) else [data]
+    findings: list[Finding] = []
+    for report in reports:
+        if not isinstance(report, dict):
+            continue
+        check_type = report.get("check_type", "iac")
+        for check in (report.get("results") or {}).get("failed_checks", []) or []:
+            line_range = check.get("file_line_range") or [None]
+            findings.append(Finding(
+                title=(check.get("check_name") or "Infrastructure misconfiguration")[:120],
+                severity=_severity(check.get("severity") or "MEDIUM"),
+                category=f"Checkov ({check_type})",
+                description=check.get("check_name", ""),
+                evidence=check.get("resource") or check.get("check_id", ""),
+                remediation=check.get("guideline") or f"Review the {check_type} resource against policy {check.get('check_id')} and fix the flagged configuration.",
+                file=check.get("file_path"),
+                line=line_range[0],
+                cwe=None,
+                cvss=None,
+                source="checkov",
+                confidence=0.75,
+            ))
+    return findings
+
+
 def run_trivy(target: str) -> list[Finding]:
     binary = _which("trivy")
     if not binary or not Path(target).is_dir():
@@ -822,6 +860,7 @@ FILE_ADAPTERS: dict[str, Callable[[str], list[Finding]]] = {
     "retire": run_retire,
     "eslint": run_eslint,
     "ast-grep": run_ast_grep,
+    "checkov": run_checkov,
 }
 
 URL_ADAPTERS: dict[str, Callable[[str], list[Finding]]] = {
@@ -875,6 +914,7 @@ INSTALL_HINTS = {
     "katana": "https://github.com/projectdiscovery/katana/releases",
     "sqlmap": "pip install sqlmap",
     "jwt_tool": "git clone https://github.com/ticarpi/jwt_tool",
+    "checkov": "pip install checkov",
 }
 
 

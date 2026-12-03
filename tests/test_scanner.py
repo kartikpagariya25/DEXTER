@@ -114,3 +114,95 @@ def test_broken_symlink_inside_ignored_dir_does_not_crash(tmp_path: Path):
 
     assert any(f.title == "Hard-coded secret" for f in findings)
     assert not any("venv" in (f.file or "") for f in findings)
+
+def test_hardcoded_llm_api_key_rule(tmp_path: Path):
+    (tmp_path / "config.py").write_text('OPENAI_KEY = "sk-proj-abcdefghijklmnopqrstuvwxyz123456"\n', encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert any(f.title == "Hardcoded LLM provider API key" for f in findings)
+
+
+def test_eval_of_llm_output_rule(tmp_path: Path):
+    (tmp_path / "agent.py").write_text("result = eval(response.text)\n", encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert any(f.title == "Unsafe execution of LLM-generated output" for f in findings)
+
+
+def test_shell_from_llm_output_rule(tmp_path: Path):
+    (tmp_path / "agent.py").write_text("subprocess.run(completion.choices[0].message.content, shell=True)\n", encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert any(f.title == "Agent tool call executes LLM output as a shell command" for f in findings)
+
+
+def test_scan_contract_flags_missing_global_auth(tmp_path: Path):
+    import json as _json
+
+    from dexter.scanner import scan_contract
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text(_json.dumps({"paths": {"/users": {"get": {"security": [{"apiKeyAuth": []}]}}}}), encoding="utf-8")
+
+    findings = scan_contract(spec)
+
+    assert any(f.title == "No authentication scheme declared for this API" for f in findings)
+
+
+def test_scan_contract_flags_plaintext_server(tmp_path: Path):
+    import json as _json
+
+    from dexter.scanner import scan_contract
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text(_json.dumps({
+        "servers": [{"url": "http://api.example.com"}],
+        "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
+        "security": [{"bearer": []}],
+        "paths": {},
+    }), encoding="utf-8")
+
+    findings = scan_contract(spec)
+
+    assert any(f.title == "API server declared over plaintext HTTP" for f in findings)
+
+
+def test_scan_contract_flags_api_key_in_query(tmp_path: Path):
+    import json as _json
+
+    from dexter.scanner import scan_contract
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text(_json.dumps({
+        "components": {"securitySchemes": {"apiKeyAuth": {"type": "apiKey", "in": "query", "name": "api_key"}}},
+        "security": [{"apiKeyAuth": []}],
+        "paths": {},
+    }), encoding="utf-8")
+
+    findings = scan_contract(spec)
+
+    assert any(f.title == "API key accepted as a URL query parameter" for f in findings)
+
+
+def test_scan_contract_escalates_unsecured_admin_endpoint(tmp_path: Path):
+    import json as _json
+
+    from dexter.scanner import scan_contract
+
+    spec = tmp_path / "openapi.json"
+    spec.write_text(_json.dumps({
+        "components": {"securitySchemes": {"bearer": {"type": "http", "scheme": "bearer"}}},
+        "paths": {
+            "/admin/users": {"get": {}},
+            "/users": {"get": {}},
+        },
+    }), encoding="utf-8")
+
+    findings = scan_contract(spec)
+
+    admin_finding = next(f for f in findings if f.title == "Administrative endpoint has no function-level authorization")
+    assert admin_finding.severity == "critical"
+    assert any(f.title == "Undocumented public API operation" for f in findings)
