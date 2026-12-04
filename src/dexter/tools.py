@@ -61,7 +61,7 @@ def _run(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
             return box.exec(translated, timeout=timeout)
     try:
         with Spinner(label):
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            result = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
         return result.returncode, result.stdout, result.stderr
     except FileNotFoundError:
         return -1, "", "binary not found"
@@ -285,7 +285,7 @@ def run_nmap(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "nmap")]
+        return []
     host = urlparse(target).hostname or target
     cmd_path, read_path = _report_path(f"dexter_nmap_{abs(hash(target))}.xml")
     _run([binary, "-T4", "-sV", "--top-ports", "100", "-oX", cmd_path, host], timeout=240)
@@ -355,7 +355,7 @@ def run_zap(target: str) -> list[Finding]:
     # ZAP is a daemon Dexter connects to, not a binary it launches — start it
     # yourself first (zap.sh -daemon, or Docker). See README.
     if not is_authorized(target):
-        return [_authorization_required(target, "zap")]
+        return []
     if not zap_reachable():
         return []
 
@@ -417,7 +417,7 @@ def run_ffuf(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "ffuf")]
+        return []
     fuzz_url = target.rstrip("/") + "/FUZZ"
     cmd_path, read_path = _report_path(f"dexter_ffuf_{abs(hash(target))}.json")
     _run([binary, "-u", fuzz_url, "-w", str(_default_wordlist()), "-mc", "200,204,301,302,307,401,403", "-of", "json", "-o", cmd_path, "-s"], timeout=180)
@@ -429,16 +429,34 @@ def run_ffuf(target: str) -> list[Finding]:
             data = {}
         for r in data.get("results", []):
             path = r.get("input", {}).get("FUZZ", "")
+            status = r.get("status")
             sensitive = any(marker in path.lower() for marker in SENSITIVE_PATH_MARKERS)
+            exposed = status == 200
+            if sensitive and exposed:
+                severity, confidence = "high", 0.9
+                desc = f"Sensitive path /{path} returned HTTP 200 — its contents are directly accessible."
+                remediation = "Remove this file from the public web root or block it at the server config immediately."
+            elif sensitive:
+                severity, confidence = "low", 0.6
+                desc = f"Sensitive path /{path} exists (HTTP {status}) but access is currently blocked — contents were not retrieved."
+                remediation = "Access is already blocked; no immediate action needed, but confirm the block can't be bypassed (e.g. via alternate paths)."
+            elif exposed:
+                severity, confidence = "low", 0.6
+                desc = f"An unlinked path responded with HTTP {status}."
+                remediation = "Confirm this path should be publicly reachable; remove or restrict access if not."
+            else:
+                severity, confidence = "low", 0.4
+                desc = f"An unlinked path responded with HTTP {status} (access blocked, contents not retrieved)."
+                remediation = "Informational only — path exists but is not reachable."
             findings.append(Finding(
-                title=f"Discovered path: /{path} (HTTP {r.get('status')})",
-                severity="high" if sensitive else "low",
+                title=f"Discovered path: /{path} (HTTP {status})",
+                severity=severity,
                 category="ffuf (content discovery)",
-                description=f"An unlinked path responded with HTTP {r.get('status')}.",
+                description=desc,
                 evidence=r.get("url", target),
-                remediation="Confirm this path should be publicly reachable; remove or restrict access if not.",
+                remediation=remediation,
                 source="ffuf",
-                confidence=0.85 if sensitive else 0.6,
+                confidence=confidence,
             ))
         read_path.unlink(missing_ok=True)
     return findings
@@ -457,7 +475,7 @@ def run_sqlmap(target: str, param: str) -> list[Finding]:
     if not param:
         raise ValueError("sqlmap requires an explicit parameter name (e.g. --param id) — it does not blind-fuzz a whole target.")
     if not is_authorized(target):
-        return [_authorization_required(target, "sqlmap")]
+        return []
 
     output_dir = Path(tempfile.gettempdir()) / f"dexter_sqlmap_{abs(hash(target))}"
     _run([binary, "-u", target, "-p", param, "--batch", "--level=1", "--risk=1", f"--output-dir={output_dir}"], timeout=180)
@@ -493,26 +511,12 @@ def run_sqlmap(target: str, param: str) -> list[Finding]:
     return findings
 
 
-def _authorization_required(target: str, tool: str) -> Finding:
-    return Finding(
-        title=f"{tool} skipped — target not authorized",
-        severity="low",
-        category="Authorization",
-        description=f"{target} is not on the authorized targets list, so {tool} (a live-target tool) was not run against it.",
-        evidence=target,
-        remediation=f"Run `dexter authorize {target}` once you have explicit permission to test this target.",
-        source="dexter-guard",
-        confidence=1.0,
-        verification="verified",
-    )
-
-
 def run_nuclei(target: str) -> list[Finding]:
     binary = _which("nuclei")
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "nuclei")]
+        return []
     # Nuclei's default template set is thousands of templates and can take
     # 10-30+ minutes unscoped. Default to critical/high/medium severity only
     # — override with DEXTER_NUCLEI_SEVERITY (e.g. "critical,high,medium,low,info"
@@ -548,7 +552,7 @@ def run_nikto(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "nikto")]
+        return []
     _, out, _ = _run([binary, "-h", target, "-Format", "json", "-output", "-"], timeout=300)
     findings = []
     try:
@@ -663,7 +667,7 @@ def run_httpx(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "httpx")]
+        return []
     _, out, _ = _run([binary, "-u", target, "-json", "-silent", "-title", "-tech-detect", "-server"], timeout=60)
     findings: list[Finding] = []
     for line in out.splitlines():
@@ -697,7 +701,7 @@ def run_katana(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return [_authorization_required(target, "katana")]
+        return []
     _, out, _ = _run([binary, "-u", target, "-jsonl", "-silent", "-depth", "2", "-timeout", "30"], timeout=120)
     findings: list[Finding] = []
     for line in out.splitlines():
