@@ -5,6 +5,7 @@ import shlex
 import shutil
 import sys
 import textwrap
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from .models import Run
 from .provider_pool import pool_status
 from .report import generate_human_report
 from .storage import list_runs, load_run, save_run, safe_run_id
-from .tools import run_single_adapter, run_single_exploit, tool_status
+from .tools import is_live_target, run_single_adapter, run_single_exploit, tool_status
 
 load_env()
 
@@ -103,10 +104,10 @@ BANNER_LINES = [
     r" ╚═════╝ ╚══════╝╚═╝  ╚═╝   ╚═╝   ╚══════╝╚═╝  ╚═╝",
 ]
 
+
 def _render_banner() -> None:
     banner_width = max(len(line) for line in BANNER_LINES)
-    cols, _ = _term_size()
-    left_pad = " " * max(0, (cols - banner_width) // 2)
+    rows = []
     for line in BANNER_LINES:
         out = []
         for x, ch in enumerate(line):
@@ -114,7 +115,15 @@ def _render_banner() -> None:
                 out.append(" ")
             else:
                 out.append(f"{_gradient_color(x / banner_width)}{ch}{Theme.reset}")
-        print(left_pad + "".join(out))
+        rows.append("".join(out))
+    if _enabled():
+        for row in rows:
+            print(row)
+            sys.stdout.flush()
+            time.sleep(0.035)
+    else:
+        for row in rows:
+            print(row)
 
 
 def _enabled() -> bool:
@@ -260,8 +269,7 @@ def _render(findings: list[dict], runs: list[dict], target: str = "no target sel
         # giant ASCII header after every command reads as noisy duplication.
         _render_banner()
         subtitle = "local-first application security assessment"
-        cols, _ = _term_size()
-        print(" " * max(0, (cols - len(subtitle)) // 2) + f"{Theme.muted}{subtitle}{Theme.reset}")
+        print(f"{Theme.muted}{subtitle}{Theme.reset}")
     else:
         print(f"{Theme.red}{Theme.bold}▶ DEXTER{Theme.reset}  {Theme.muted}local-first application security assessment{Theme.reset}")
 
@@ -286,8 +294,21 @@ def _render(findings: list[dict], runs: list[dict], target: str = "no target sel
 
     _section(f"FINDINGS ({len(findings)})", w)
     if findings:
-        for finding in findings[-5:]:
-            _finding_card(finding, w)
+        sev_counts = {level: sum(f.get("severity") == level for f in findings) for level in ("critical", "high", "medium", "low")}
+        print("  ".join(f"{Theme.sev(level)}{Theme.bold}{sev_counts[level]} {level}{Theme.reset}" for level in ("critical", "high", "medium", "low") if sev_counts[level]))
+        groups: dict[tuple[str, str], list[dict]] = {}
+        for f in findings:
+            groups.setdefault((f.get("title", ""), f.get("category", "")), []).append(f)
+        ranked = sorted(groups.values(), key=lambda g: (g[0].get("cvss") or 0, g[0].get("confidence") or 0), reverse=True)
+        for group in ranked:
+            lead = group[0]
+            sev = lead.get("severity", "info")
+            count_tag = f"{Theme.muted}×{len(group)} {Theme.reset}" if len(group) > 1 else ""
+            loc = lead.get("file") or ""
+            if loc and lead.get("line"):
+                loc += f":{lead['line']}"
+            print(f"\n{Theme.sev(sev)}{Theme.bold}{sev.upper():<8}{Theme.reset} {count_tag}{Theme.white}{lead.get('title', 'Untitled finding')}{Theme.reset}")
+            print(f"  {Theme.dim}{loc or lead.get('category', '')}{Theme.reset}")
     else:
         print(f"{Theme.muted}no findings in the active session — run a scan to begin{Theme.reset}")
 
@@ -358,6 +379,8 @@ STAGE_LABELS = {
 
 def _scan(target: str, instructions: str = "") -> list[dict]:
     print(f"\n{Theme.red}{Theme.bold}▸{Theme.reset} {Theme.white}scanning{Theme.reset} {Theme.grey}{target}{Theme.reset} {Theme.dim}...{Theme.reset}")
+    if is_live_target(target) and not is_authorized(target):
+        print(f"{Theme.muted}note: {target} is not authorized — live-target tools (nmap, nuclei, nikto, zap, ffuf, httpx, katana) will be skipped. run: authorize {target}{Theme.reset}")
 
     def on_stage(name: str) -> None:
         if ":" in name:
@@ -399,12 +422,14 @@ def launch() -> int:
             _render(findings, list_runs(), target)
             continue
         try:
-            parts = shlex.split(command)
+            parts = shlex.split(command, posix=(os.name != "nt"))
         except ValueError as exc:
             print(f"{Theme.red}parse error:{Theme.reset} {exc}")
             _pause("press enter to continue...")
             _render(findings, list_runs(), target)
             continue
+        if os.name == "nt":
+            parts = [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
         if parts and parts[0].lower() == "dexter" and len(parts) > 1:
             parts = parts[1:]
         action = parts[0].lower()
