@@ -121,16 +121,19 @@ REFINE_SYSTEM_PROMPT = (
 def _agentic_refine(findings: list[Finding], instructions: str, on_step: Callable[[str], None] | None = None) -> dict | None:
     if not findings:
         return None
+    # Keep the REFINE prompt within the provider's tokens-per-minute budget
+    # regardless of scan size: past ~60 findings, drop the less essential
+    # fields per item (the model can still spot cross-finding patterns from
+    # title/severity/confidence alone) — it still sees every finding, just
+    # a lighter description of each.
+    compact = len(findings) > 60
     payload = [
         {
             "index": i,
             "title": f.title,
             "severity": f.severity,
-            "category": f.category,
             "confidence": f.confidence,
-            "verification": f.verification,
-            "file": f.file,
-            "line": f.line,
+            **({} if compact else {"category": f.category, "verification": f.verification, "file": f.file, "line": f.line}),
         }
         for i, f in enumerate(findings)
     ]
@@ -138,6 +141,7 @@ def _agentic_refine(findings: list[Finding], instructions: str, on_step: Callabl
         {"role": "system", "content": REFINE_SYSTEM_PROMPT},
         {"role": "user", "content": json.dumps({"instructions": instructions, "findings": payload})},
     ]
+    
     result = call_llm(messages)
     if result.provider == "none" or not result.text:
         if on_step:
