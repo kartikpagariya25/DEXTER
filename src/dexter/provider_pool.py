@@ -87,7 +87,7 @@ def _parse_retry_after(exc: urllib.error.HTTPError) -> float | None:
 
 
 def _chat_completion(base_url: str, api_key: str | None, model: str, messages: list[dict], tools: list[dict] | None = None) -> dict:
-    body: dict = {"model": model, "temperature": 0.1, "messages": messages}
+    body: dict = {"model": model, "temperature": 0.1, "max_tokens": 2048, "messages": messages}
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
