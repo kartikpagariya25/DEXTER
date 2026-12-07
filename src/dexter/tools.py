@@ -67,6 +67,12 @@ def _run(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
         return -1, "", "binary not found"
     except subprocess.TimeoutExpired:
         return -2, "", "timed out"
+    except (PermissionError, OSError) as exc:
+        # Covers cases like a tool binary quarantined by antivirus or blocked
+        # by OS policy, which raise PermissionError/OSError rather than
+        # FileNotFoundError — without this the whole scan would crash instead
+        # of skipping that one tool.
+        return -1, "", f"could not launch {label}: {exc}"
 
 
 def _report_path(name: str) -> tuple[str, Path]:
