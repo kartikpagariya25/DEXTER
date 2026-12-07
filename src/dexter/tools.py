@@ -63,6 +63,16 @@ def _auth_skip_finding(tool: str, target: str) -> list[Finding]:
     )]
 
 
+def _parse_json(out: str):
+    """Shared json.loads wrapper for tool adapters: returns None on malformed
+    output instead of raising, so each adapter can do `if data is None: return
+    []` instead of duplicating its own try/except json.JSONDecodeError."""
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        return None
+
+
 def _which(binary: str) -> str | None:
     return shutil.which(binary)
 
@@ -130,9 +140,8 @@ def run_semgrep(target: str) -> list[Finding]:
     for d in EXCLUDED_DIRS:
         exclude_args += ["--exclude", d]
     _, out, _ = _run(["semgrep", "--config=auto", "--json", "--quiet", "--timeout", "120", *exclude_args, target], timeout=240)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     findings = []
     for r in data.get("results", []):
@@ -170,9 +179,8 @@ def run_bandit(target: str) -> list[Finding]:
     if not _which("bandit"):
         return []
     _, out, _ = _run(["bandit", "-r", target, "-f", "json", "-q", "-x", ",".join(EXCLUDED_DIRS)], timeout=180)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     findings = []
     for r in data.get("results", []):
@@ -234,9 +242,8 @@ def run_checkov(target: str) -> list[Finding]:
     if not binary or not Path(target).is_dir():
         return []
     _, out, _ = _run([binary, "-d", target, "-o", "json", "--compact", "--quiet"], timeout=300)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     reports = data if isinstance(data, list) else [data]
     findings: list[Finding] = []
@@ -581,9 +588,8 @@ def run_nikto(target: str) -> list[Finding]:
         return _auth_skip_finding("nikto", target)
     _, out, _ = _run([binary, "-h", target, "-Format", "json", "-output", "-"], timeout=300)
     findings = []
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return findings
     for v in data.get("vulnerabilities", []):
         findings.append(Finding(
@@ -780,9 +786,8 @@ def run_eslint(target: str) -> list[Finding]:
     _, out, _ = _run([binary, "--no-eslintrc", "-c", str(config_path), "--ext", ".js,.jsx,.ts,.tsx", "--format", "json", target], timeout=180)
     config_path.unlink(missing_ok=True)
     findings: list[Finding] = []
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return findings
     for file_result in data:
         file_path = file_result.get("filePath")
