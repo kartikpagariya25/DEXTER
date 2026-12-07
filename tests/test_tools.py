@@ -409,6 +409,24 @@ def test_httpx_skipped_without_authorization(monkeypatch):
     assert findings[0].source == "dexter-guard"
 
 
+def test_nikto_skipped_without_authorization(monkeypatch):
+    monkeypatch.setattr(tools, "_which", lambda binary: "/usr/bin/nikto")
+
+    findings = tools.run_nikto("https://not-authorized.test")
+
+    assert len(findings) == 1
+    assert findings[0].source == "dexter-guard"
+
+
+def test_katana_skipped_without_authorization(monkeypatch):
+    monkeypatch.setattr(tools, "_which", lambda binary: "/usr/bin/katana")
+
+    findings = tools.run_katana("https://not-authorized.test")
+
+    assert len(findings) == 1
+    assert findings[0].source == "dexter-guard"
+
+
 def test_httpx_reports_technology_fingerprint(monkeypatch):
     line = json.dumps({"url": "https://ok.test", "webserver": "nginx", "tech": ["PHP", "WordPress"]})
     monkeypatch.setattr(tools, "_which", lambda binary: "/usr/bin/httpx")
