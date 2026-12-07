@@ -43,6 +43,26 @@ def _confidence(value: str | None, default: float = 0.6) -> float:
     return CONFIDENCE_LABELS.get((value or "").upper(), default)
 
 
+def _auth_skip_finding(tool: str, target: str) -> list[Finding]:
+    """A live-target tool was about to run against an unauthorized target.
+    Returning an empty list here would make the scan look clean with no
+    trace that it was actually skipped — this marker finding makes the skip
+    visible in the report instead. loop.py's _verify() recognizes the
+    "dexter-guard" source and leaves it untouched (it's a notice, not a
+    vulnerability to verify)."""
+    return [Finding(
+        title=f"{tool} skipped — target not authorized",
+        severity="info",
+        category="authorization",
+        description=f"{target} is not on the authorized-targets list, so {tool} was not run against it.",
+        evidence=target,
+        remediation=f"Run `dexter authorize {target}` if you have permission to test this target, then re-scan.",
+        source="dexter-guard",
+        confidence=1.0,
+        verification="verified",
+    )]
+
+
 def _which(binary: str) -> str | None:
     return shutil.which(binary)
 
@@ -291,7 +311,7 @@ def run_nmap(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nmap", target)
     host = urlparse(target).hostname or target
     cmd_path, read_path = _report_path(f"dexter_nmap_{abs(hash(target))}.xml")
     _run([binary, "-T4", "-sV", "--top-ports", "100", "-oX", cmd_path, host], timeout=240)
@@ -361,7 +381,7 @@ def run_zap(target: str) -> list[Finding]:
     # ZAP is a daemon Dexter connects to, not a binary it launches — start it
     # yourself first (zap.sh -daemon, or Docker). See README.
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("zap", target)
     if not zap_reachable():
         return []
 
@@ -423,7 +443,7 @@ def run_ffuf(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("ffuf", target)
     fuzz_url = target.rstrip("/") + "/FUZZ"
     cmd_path, read_path = _report_path(f"dexter_ffuf_{abs(hash(target))}.json")
     _run([binary, "-u", fuzz_url, "-w", str(_default_wordlist()), "-mc", "200,204,301,302,307,401,403", "-of", "json", "-o", cmd_path, "-s"], timeout=180)
@@ -481,7 +501,7 @@ def run_sqlmap(target: str, param: str) -> list[Finding]:
     if not param:
         raise ValueError("sqlmap requires an explicit parameter name (e.g. --param id) — it does not blind-fuzz a whole target.")
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("sqlmap", target)
 
     output_dir = Path(tempfile.gettempdir()) / f"dexter_sqlmap_{abs(hash(target))}"
     _run([binary, "-u", target, "-p", param, "--batch", "--level=1", "--risk=1", f"--output-dir={output_dir}"], timeout=180)
@@ -522,7 +542,7 @@ def run_nuclei(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nuclei", target)
     # Nuclei's default template set is thousands of templates and can take
     # 10-30+ minutes unscoped. Default to critical/high/medium severity only
     # — override with DEXTER_NUCLEI_SEVERITY (e.g. "critical,high,medium,low,info"
@@ -558,7 +578,7 @@ def run_nikto(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nikto", target)
     _, out, _ = _run([binary, "-h", target, "-Format", "json", "-output", "-"], timeout=300)
     findings = []
     try:
@@ -673,7 +693,7 @@ def run_httpx(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("httpx", target)
     _, out, _ = _run([binary, "-u", target, "-json", "-silent", "-title", "-tech-detect", "-server"], timeout=60)
     findings: list[Finding] = []
     for line in out.splitlines():
@@ -707,7 +727,7 @@ def run_katana(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("katana", target)
     _, out, _ = _run([binary, "-u", target, "-jsonl", "-silent", "-depth", "2", "-timeout", "30"], timeout=120)
     findings: list[Finding] = []
     for line in out.splitlines():
