@@ -43,6 +43,36 @@ def _confidence(value: str | None, default: float = 0.6) -> float:
     return CONFIDENCE_LABELS.get((value or "").upper(), default)
 
 
+def _auth_skip_finding(tool: str, target: str) -> list[Finding]:
+    """A live-target tool was about to run against an unauthorized target.
+    Returning an empty list here would make the scan look clean with no
+    trace that it was actually skipped — this marker finding makes the skip
+    visible in the report instead. loop.py's _verify() recognizes the
+    "dexter-guard" source and leaves it untouched (it's a notice, not a
+    vulnerability to verify)."""
+    return [Finding(
+        title=f"{tool} skipped — target not authorized",
+        severity="info",
+        category="authorization",
+        description=f"{target} is not on the authorized-targets list, so {tool} was not run against it.",
+        evidence=target,
+        remediation=f"Run `dexter authorize {target}` if you have permission to test this target, then re-scan.",
+        source="dexter-guard",
+        confidence=1.0,
+        verification="verified",
+    )]
+
+
+def _parse_json(out: str):
+    """Shared json.loads wrapper for tool adapters: returns None on malformed
+    output instead of raising, so each adapter can do `if data is None: return
+    []` instead of duplicating its own try/except json.JSONDecodeError."""
+    try:
+        return json.loads(out)
+    except json.JSONDecodeError:
+        return None
+
+
 def _which(binary: str) -> str | None:
     return shutil.which(binary)
 
@@ -67,6 +97,12 @@ def _run(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
         return -1, "", "binary not found"
     except subprocess.TimeoutExpired:
         return -2, "", "timed out"
+    except (PermissionError, OSError) as exc:
+        # Covers cases like a tool binary quarantined by antivirus or blocked
+        # by OS policy, which raise PermissionError/OSError rather than
+        # FileNotFoundError — without this the whole scan would crash instead
+        # of skipping that one tool.
+        return -1, "", f"could not launch {label}: {exc}"
 
 
 def _report_path(name: str) -> tuple[str, Path]:
@@ -104,9 +140,8 @@ def run_semgrep(target: str) -> list[Finding]:
     for d in EXCLUDED_DIRS:
         exclude_args += ["--exclude", d]
     _, out, _ = _run(["semgrep", "--config=auto", "--json", "--quiet", "--timeout", "120", *exclude_args, target], timeout=240)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     findings = []
     for r in data.get("results", []):
@@ -144,9 +179,8 @@ def run_bandit(target: str) -> list[Finding]:
     if not _which("bandit"):
         return []
     _, out, _ = _run(["bandit", "-r", target, "-f", "json", "-q", "-x", ",".join(EXCLUDED_DIRS)], timeout=180)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     findings = []
     for r in data.get("results", []):
@@ -208,9 +242,8 @@ def run_checkov(target: str) -> list[Finding]:
     if not binary or not Path(target).is_dir():
         return []
     _, out, _ = _run([binary, "-d", target, "-o", "json", "--compact", "--quiet"], timeout=300)
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return []
     reports = data if isinstance(data, list) else [data]
     findings: list[Finding] = []
@@ -285,7 +318,7 @@ def run_nmap(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nmap", target)
     host = urlparse(target).hostname or target
     cmd_path, read_path = _report_path(f"dexter_nmap_{abs(hash(target))}.xml")
     _run([binary, "-T4", "-sV", "--top-ports", "100", "-oX", cmd_path, host], timeout=240)
@@ -355,7 +388,7 @@ def run_zap(target: str) -> list[Finding]:
     # ZAP is a daemon Dexter connects to, not a binary it launches — start it
     # yourself first (zap.sh -daemon, or Docker). See README.
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("zap", target)
     if not zap_reachable():
         return []
 
@@ -417,7 +450,7 @@ def run_ffuf(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("ffuf", target)
     fuzz_url = target.rstrip("/") + "/FUZZ"
     cmd_path, read_path = _report_path(f"dexter_ffuf_{abs(hash(target))}.json")
     _run([binary, "-u", fuzz_url, "-w", str(_default_wordlist()), "-mc", "200,204,301,302,307,401,403", "-of", "json", "-o", cmd_path, "-s"], timeout=180)
@@ -475,7 +508,7 @@ def run_sqlmap(target: str, param: str) -> list[Finding]:
     if not param:
         raise ValueError("sqlmap requires an explicit parameter name (e.g. --param id) — it does not blind-fuzz a whole target.")
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("sqlmap", target)
 
     output_dir = Path(tempfile.gettempdir()) / f"dexter_sqlmap_{abs(hash(target))}"
     _run([binary, "-u", target, "-p", param, "--batch", "--level=1", "--risk=1", f"--output-dir={output_dir}"], timeout=180)
@@ -516,7 +549,7 @@ def run_nuclei(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nuclei", target)
     # Nuclei's default template set is thousands of templates and can take
     # 10-30+ minutes unscoped. Default to critical/high/medium severity only
     # — override with DEXTER_NUCLEI_SEVERITY (e.g. "critical,high,medium,low,info"
@@ -552,12 +585,11 @@ def run_nikto(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("nikto", target)
     _, out, _ = _run([binary, "-h", target, "-Format", "json", "-output", "-"], timeout=300)
     findings = []
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return findings
     for v in data.get("vulnerabilities", []):
         findings.append(Finding(
@@ -667,7 +699,7 @@ def run_httpx(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("httpx", target)
     _, out, _ = _run([binary, "-u", target, "-json", "-silent", "-title", "-tech-detect", "-server"], timeout=60)
     findings: list[Finding] = []
     for line in out.splitlines():
@@ -701,7 +733,7 @@ def run_katana(target: str) -> list[Finding]:
     if not binary:
         return []
     if not is_authorized(target):
-        return []
+        return _auth_skip_finding("katana", target)
     _, out, _ = _run([binary, "-u", target, "-jsonl", "-silent", "-depth", "2", "-timeout", "30"], timeout=120)
     findings: list[Finding] = []
     for line in out.splitlines():
@@ -754,9 +786,8 @@ def run_eslint(target: str) -> list[Finding]:
     _, out, _ = _run([binary, "--no-eslintrc", "-c", str(config_path), "--ext", ".js,.jsx,.ts,.tsx", "--format", "json", target], timeout=180)
     config_path.unlink(missing_ok=True)
     findings: list[Finding] = []
-    try:
-        data = json.loads(out)
-    except json.JSONDecodeError:
+    data = _parse_json(out)
+    if data is None:
         return findings
     for file_result in data:
         file_path = file_result.get("filePath")

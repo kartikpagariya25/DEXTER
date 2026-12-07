@@ -2,12 +2,6 @@
 
 Run from `F:\Dexter-CLI`. Paste one block at a time.
 
-> **Check before running:** you typed `MailJion` as the repo name — this looks
-> like it might be a typo (possibly "MailJi" merged with "on"). Confirm the
-> real repo URL before the demo and fix Step 3 below if needed.
-
----
-
 ## 1. Scan CampusHub (local vulnerable demo codebase)
 
 ```powershell
@@ -35,7 +29,7 @@ dexter report demo-cardioxai-repo --format human
 ## 3. Scan MailJi (GitHub repo)
 
 ```powershell
-dexter --target https://github.com/VikrantKadam028/MailJion -n --run-name demo-mailji-repo
+dexter --target https://github.com/VikrantKadam028/MailJi -n --run-name demo-mailji-repo
 ```
 
 ```powershell
