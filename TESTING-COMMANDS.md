@@ -38,6 +38,61 @@ dexter --target .\buyhatke
 dexter --target ..\securitydemo
 ```
 
+### Dummy demo sites (per-site SAST)
+
+```powershell
+dexter --target ..\securitydemo\greenfield-ecommerce
+dexter --target ..\securitydemo\healthbridge-clinic
+dexter --target ..\securitydemo\inkwell-blog
+dexter --target ..\securitydemo\meridian-bank
+dexter --target ..\securitydemo\nimbus-saas
+```
+
+### Dummy demo sites — run it live, then DAST-scan
+
+Each has its own run script. Open one in its own PowerShell tab, then open the URL in a browser to see it:
+
+| Site                 | Run                                                          | URL                    |
+|----------------------|---------------------------------------------------------------|-------------------------|
+| buyhatke             | `.\buyhatke\run_buyhatke.ps1`                                 | http://localhost:5000  |
+| greenfield-ecommerce | `..\securitydemo\greenfield-ecommerce\run_greenfield.ps1`    | http://localhost:5001  |
+| meridian-bank        | `..\securitydemo\meridian-bank\run_meridian.ps1`             | http://127.0.0.1:5002  |
+| healthbridge-clinic  | `..\securitydemo\healthbridge-clinic\run_healthbridge.ps1`   | http://127.0.0.1:5003  |
+| nimbus-saas          | `..\securitydemo\nimbus-saas\run_nimbus.ps1`                 | http://localhost:4000  |
+| inkwell-blog         | `..\securitydemo\inkwell-blog\run_inkwell.ps1`               | http://localhost:4100  |
+
+Once a site is running, DAST-scan it live:
+
+```powershell
+dexter authorize http://localhost:5000
+dexter --target http://localhost:5000
+```
+
+```powershell
+dexter authorize http://localhost:5001
+dexter --target http://localhost:5001
+```
+
+```powershell
+dexter authorize http://127.0.0.1:5002
+dexter --target http://127.0.0.1:5002
+```
+
+```powershell
+dexter authorize http://127.0.0.1:5003
+dexter --target http://127.0.0.1:5003
+```
+
+```powershell
+dexter authorize http://localhost:4000
+dexter --target http://localhost:4000
+```
+
+```powershell
+dexter authorize http://localhost:4100
+dexter --target http://localhost:4100
+```
+
 ---
 
 ## wakeupdexter mode (interactive command center)
@@ -80,6 +135,46 @@ scan .\buyhatke
 scan ..\securitydemo
 ```
 
+```
+scan ..\securitydemo\greenfield-ecommerce
+scan ..\securitydemo\healthbridge-clinic
+scan ..\securitydemo\inkwell-blog
+scan ..\securitydemo\meridian-bank
+scan ..\securitydemo\nimbus-saas
+```
+
+Dummy sites, once running live (see the table above for run scripts + URLs):
+
+```
+authorize http://localhost:5000
+scan http://localhost:5000
+```
+
+```
+authorize http://localhost:5001
+scan http://localhost:5001
+```
+
+```
+authorize http://127.0.0.1:5002
+scan http://127.0.0.1:5002
+```
+
+```
+authorize http://127.0.0.1:5003
+scan http://127.0.0.1:5003
+```
+
+```
+authorize http://localhost:4000
+scan http://localhost:4000
+```
+
+```
+authorize http://localhost:4100
+scan http://localhost:4100
+```
+
 ---
 
 ## After any scan
@@ -88,3 +183,38 @@ scan ..\securitydemo
 dexter view <run-id>
 ```
 (`<run-id>` is printed at the end of every scan, e.g. `run-20261204-204040`.)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+dexter --target .\buyhatke
+dexter --target ..\securitydemo\greenfield-ecommerce
+dexter --target ..\securitydemo\healthbridge-clinic
+dexter --target ..\securitydemo\inkwell-blog
+dexter --target ..\securitydemo\meridian-bank
+dexter --target ..\securitydemo\nimbus-saas
+
+
+
+Site	Run (from F:\Dexter-CLI)	URL
+greenfield-ecommerce	..\securitydemo\greenfield-ecommerce\run_greenfield.ps1	http://localhost:5001
+meridian-bank	..\securitydemo\meridian-bank\run_meridian.ps1	http://127.0.0.1:5002
+healthbridge-clinic	..\securitydemo\healthbridge-clinic\run_healthbridge.ps1	http://127.0.0.1:5003
+nimbus-saas	..\securitydemo\nimbus-saas\run_nimbus.ps1	http://localhost:4000
+inkwell-blog	..\securitydemo\inkwell-blog\run_inkwell.ps1	http://localhost:4100
+
+
+
