@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from dexter.cli import _exceeds_fail_on, main
@@ -65,3 +66,25 @@ def test_fail_on_flag_overrides_exit_code(tmp_path: Path, monkeypatch, capsys):
     exit_code = main(["-n", "--target", str(tmp_path), "--run-name", "fixture2", "--fail-on", "critical"])
 
     assert exit_code == 0  # the hardcoded-secret finding is "high", below the "critical" cutoff
+
+
+def test_doctor_command_runs_clean(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("DEXTER_HOME", str(tmp_path / ".dexter"))
+
+    exit_code = main(["doctor"])
+
+    assert exit_code == 0
+    output = capsys.readouterr().out
+    assert "Dexter" in output
+    assert "Tools:" in output
+    assert "Docker sandbox:" in output
+    assert "Authorized targets:" in output
+
+
+def test_run_doctor_reports_tool_counts(monkeypatch, tmp_path):
+    from dexter.cli import run_doctor
+
+    monkeypatch.setenv("DEXTER_HOME", str(tmp_path / ".dexter"))
+    output = run_doctor()
+
+    assert re.search(r"Tools: \d+/\d+ installed", output)
