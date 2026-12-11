@@ -35,6 +35,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scan-mode", choices=["quick", "standard"], default="standard")
     parser.add_argument("--non-interactive", "-n", action="store_true")
     parser.add_argument("--run-name", default="")
+    parser.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "none"], default="low",
+                         help="Exit 1 only if a finding at or above this severity exists (CI gating). "
+                              "'none' always exits 0. Default 'low' matches the old any-finding-fails behavior, "
+                              "but never counts an informational notice like an auth-skip marker.")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("wakeupdexter", help="Launch the interactive Dexter command center")
     view = subparsers.add_parser("view", help="Open a local run viewer")
@@ -435,7 +439,17 @@ def main(argv: list[str] | None = None) -> int:
     print(_rule(w))
     if not args.non_interactive:
         print(f"full report: {Theme.white}dexter view {run_id}{Theme.reset}")
-    return 1 if run.findings else 0
+    return 1 if _exceeds_fail_on(run.findings, args.fail_on) else 0
+
+
+SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+
+
+def _exceeds_fail_on(findings: list, threshold: str) -> bool:
+    if threshold == "none":
+        return False
+    cutoff = SEVERITY_RANK[threshold]
+    return any(SEVERITY_RANK.get(f.severity, 0) >= cutoff for f in findings)
 
 
 VERIFICATION_ICON = {"verified": "✓", "needs-manual-review": "?", "false-positive-suspected": "~"}
