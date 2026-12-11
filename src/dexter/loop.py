@@ -264,6 +264,25 @@ def _verify(finding: Finding, on_step: StageCallback | None = None) -> None:
     finding.validated = finding.verification == "verified"
 
 
+def _redact_secret(value: str) -> str:
+    """Partially mask a raw secret value: keep enough to recognize/search for
+    it, hide the rest. Verification already ran by the time this is called,
+    so it never sees the masked form — only the saved run / reports do."""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return f"{value[:4]}{'*' * (len(value) - 6)}{value[-2:]}"
+
+
+def _redact_secrets(findings: list[Finding]) -> None:
+    """Mask raw secret values in Finding.evidence for secret-category
+    findings, in place, after verification/refine have already used the real
+    value — so the report, the saved run.json, and anything derived from
+    them (SARIF, the LLM analyst summary) never carry the actual credential."""
+    for finding in findings:
+        if finding.title in SECRET_LIKE_TITLES and finding.evidence:
+            finding.evidence = _redact_secret(finding.evidence)
+
+
 def _refine_once(finding: Finding, keywords: list[str]) -> bool:
     if finding.verification != "needs-manual-review" or not keywords:
         return False
@@ -351,6 +370,8 @@ def run_savr(
                     changed = True
             if not changed:
                 break
+
+    _redact_secrets(run.findings)
 
     stage("report")
     run.summary = enrich([finding.to_dict() for finding in run.findings], instructions)
