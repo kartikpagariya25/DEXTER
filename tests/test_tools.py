@@ -585,3 +585,16 @@ def test_checkov_handles_multi_framework_list_output(tmp_path, monkeypatch):
     assert len(findings) == 1
     assert findings[0].severity == "medium"  # None severity falls back via _severity()'s default
     assert "kubernetes" in findings[0].category.lower()
+
+
+def test_excluded_dirs_includes_extra_from_env(monkeypatch):
+    monkeypatch.setenv("DEXTER_EXTRA_EXCLUDE_DIRS", "vendor, coverage")
+    dirs = tools.excluded_dirs()
+    assert "vendor" in dirs
+    assert "coverage" in dirs
+    assert "node_modules" in dirs  # base list still present
+
+
+def test_excluded_dirs_with_no_env_is_just_the_base_list(monkeypatch):
+    monkeypatch.delenv("DEXTER_EXTRA_EXCLUDE_DIRS", raising=False)
+    assert tools.excluded_dirs() == tools.EXCLUDED_DIRS
