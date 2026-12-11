@@ -80,12 +80,31 @@ def _merge_cluster(cluster: list[Finding]) -> Finding:
     return primary
 
 
+def _dedupe_exact(findings: list[Finding]) -> list[Finding]:
+    """Drops byte-for-byte duplicate findings (same source, title, file,
+    line, evidence) before correlation runs. This is distinct from
+    correlate()'s own same-tool-same-location passthrough below, which is
+    about not merging two genuinely different findings that happen to share
+    a line — this only removes true duplicates, e.g. a tool that reports
+    the identical match twice because two of its own rules both fired."""
+    seen: set[tuple] = set()
+    deduped: list[Finding] = []
+    for finding in findings:
+        key = (finding.source, finding.title, finding.file, finding.line, finding.evidence)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped
+
+
 def correlate(findings: list[Finding]) -> list[Finding]:
     """Merges findings from different tools describing the same underlying
     issue at the same location. Deliberately deterministic, not LLM-driven —
     this is a mechanical matching problem (same file, same line, related
     topic), and a rule-based implementation is faster, free, and can't
     hallucinate a merge that shouldn't happen."""
+    findings = _dedupe_exact(findings)
     by_location: dict[tuple[str, int], list[Finding]] = {}
     unlocated: list[Finding] = []
     for finding in findings:
