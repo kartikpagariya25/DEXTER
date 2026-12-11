@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import secrets
 import sys
@@ -39,6 +40,9 @@ def build_parser() -> argparse.ArgumentParser:
                          help="Exit 1 only if a finding at or above this severity exists (CI gating). "
                               "'none' always exits 0. Default 'low' matches the old any-finding-fails behavior, "
                               "but never counts an informational notice like an auth-skip marker.")
+    parser.add_argument("--timeout", type=int, default=None,
+                         help="Cap every tool's own subprocess timeout at this many seconds (DEXTER_TOOL_TIMEOUT). "
+                              "Only ever lowers a tool's timeout, never raises it above what the adapter requested.")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("wakeupdexter", help="Launch the interactive Dexter command center")
     view = subparsers.add_parser("view", help="Open a local run viewer")
@@ -442,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
         for finding in findings:
             print(f"[{finding.severity.upper()}] {finding.title}\n  evidence: {finding.evidence}")
         return 1 if findings else 0
+    if args.timeout is not None:
+        os.environ["DEXTER_TOOL_TIMEOUT"] = str(args.timeout)
     targets = list(args.target or [])
     if args.target_list:
         targets.extend(line.strip() for line in args.target_list.read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#"))

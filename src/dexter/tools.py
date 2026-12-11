@@ -77,12 +77,27 @@ def _which(binary: str) -> str | None:
     return shutil.which(binary)
 
 
+def _effective_timeout(requested: int) -> int:
+    """DEXTER_TOOL_TIMEOUT, when set, caps every tool's subprocess timeout —
+    useful in CI to keep a single slow tool from blowing the whole job's time
+    budget. It only ever lowers the timeout a caller asked for, never raises
+    it above what the adapter itself requested."""
+    cap = os.environ.get("DEXTER_TOOL_TIMEOUT", "")
+    if not cap:
+        return requested
+    try:
+        return min(requested, int(cap))
+    except ValueError:
+        return requested
+
+
 def _run(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
     """Run a tool command. If a sandbox is active for this run (DEXTER_SANDBOX=1
     and loop.py opened one for the current target), the command is executed
     inside that container instead of on the host — any argument that points
     inside the sandboxed target directory is rewritten to /workspace first.
     Otherwise this behaves exactly as before (host subprocess)."""
+    timeout = _effective_timeout(timeout)
     label = cmd[0] if cmd else "tool"
     box = sandbox.get_active()
     if box is not None:
