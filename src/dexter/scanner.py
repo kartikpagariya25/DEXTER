@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .models import Finding
-from .tools import EXCLUDED_DIRS
+from .tools import excluded_dirs
 
 TEXT_EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rb", ".php", ".cs", ".yaml", ".yml", ".json", ".env", ".conf"}
 # A file literally named ".env" (or ".env.local", ".env.production", etc.) has
@@ -107,7 +107,7 @@ def scan_source(root: Path) -> list[Finding]:
     # Shared with tools.py's external-adapter exclude list, so the local
     # rule scanner and Semgrep/Bandit/etc. skip exactly the same directories
     # instead of drifting apart (it used to miss dist/build/site-packages).
-    ignored = set(EXCLUDED_DIRS)
+    ignored = set(excluded_dirs())
     dexterignore = _dexterignore_patterns(root)
     for path in root.rglob("*"):
         # Check the ignore list and extension BEFORE touching the filesystem
