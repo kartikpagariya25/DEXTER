@@ -10,10 +10,10 @@ Loop Engineering based Agentic Vulnerability and Penetration testing
 
 <div align="center">
 
-![version](https://img.shields.io/badge/version-1.3.2-red?style=flat-square)
+![version](https://img.shields.io/badge/version-1.4.0-red?style=flat-square)
 ![python](https://img.shields.io/badge/python-3.10%2B-blue?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-lightgrey?style=flat-square)
-![tests](https://img.shields.io/badge/tests-137%20passing-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-164%20passing-brightgreen?style=flat-square)
 ![platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-informational?style=flat-square)
 
 **Scan → Analyze → Verify → Refine.**
@@ -53,6 +53,8 @@ Tool execution is **sandboxed when Docker is available**: every tool can run ins
 ```bash
 dexter --target ./demo/greenleaf-bank -n --instruction "prioritize secrets and injection"
 ```
+
+Add a `.dexterignore` file at a target's root (one glob pattern per line, same idea as `.gitignore`) to exclude extra paths from the local rule scanner, or set `DEXTER_EXTRA_EXCLUDE_DIRS=vendor,coverage` to extend the directory excludes used by every tool adapter.
 
 For live DAST runs against a target you can actually log into and exploit (SQLi, auth bypass, etc.), see `TESTING-COMMANDS.md` for ready-to-run commands against this project's own vulnerable Flask/Node demo sites and live URLs.
 
@@ -227,7 +229,7 @@ dexter --target http://host.docker.internal:5000 -n
 - [x] `dexter sandbox build` / `dexter sandbox status` — build/inspect the Docker image, with live streaming build output
 - [x] Interactive `wakeupdexter` REPL with `/tool <target>` slash commands per adapter
 - [x] Live per-stage and per-tool progress output during a scan (not a silent wait)
-- [x] 137 automated tests, all isolated from external network/tool/Docker availability for fast, deterministic CI runs
+- [x] 164 automated tests, all isolated from external network/tool/Docker availability for fast, deterministic CI runs
 - [x] Fixed: the `scan` command in `wakeupdexter` used to run every target through `pathlib.Path()`, which corrupts URLs on Windows (`https://example.com/` → `https:\example.com`) — a URL could be authorized correctly and still get reported "not authorized" on scan because the corrupted string no longer matched. URLs now pass through unchanged; only local paths get `Path()`-ified.
 
 ### Not yet built
@@ -254,8 +256,12 @@ Not full web scraping by design — it fetches a repo's source tree, which is a 
 dexter --target ./app --scan-mode standard
 dexter -n -t ./app --instruction "Prioritize authentication and access control"
 dexter --target-list ./targets.txt --run-name ci-scan
+dexter --target ./app -n --fail-on high          # exit 0 unless a high/critical finding exists
+dexter --target ./app -n --timeout 60            # cap every tool's own subprocess timeout
+dexter doctor                                     # pre-flight check: tools, Docker sandbox, LLM keys
 dexter report ci-scan --format human
 dexter report ci-scan --format markdown --output report.md
+dexter report ci-scan --format sarif --output results.sarif   # for GitHub code scanning / other CI tools
 dexter view ci-scan
 dexter tools
 dexter auth
