@@ -18,7 +18,7 @@ from .env_file import load_env
 from .loop import insight_summary, run_savr
 from .provider_pool import pool_status
 from .report import generate_human_report
-from .sandbox import build_image, docker_available, image_exists
+from .sandbox import build_image, docker_available, image_exists, sandbox_enabled
 from .storage import data_dir, load_run, save_run, safe_run_id
 from .tools import is_live_target, run_single_exploit, tool_status
 
@@ -67,7 +67,34 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_cmd.add_argument("--with-browser", action="store_true", help="Also install Chromium + agent-browser (adds ~20-30 min; skip unless you need browser-driven checks)")
     cache_cmd = subparsers.add_parser("cache", help="Manage the agentic-verify cache (avoids re-spending LLM calls on unchanged findings)")
     cache_cmd.add_argument("action", choices=["status", "clear"])
+    subparsers.add_parser("doctor", help="One-shot environment check: Python/Dexter version, installed tools, Docker sandbox, LLM keys, authorized targets")
     return parser
+
+
+def run_doctor() -> str:
+    import sys as _sys
+    lines = [f"Dexter {__version__}  (Python {_sys.version.split()[0]})", ""]
+
+    statuses = tool_status()
+    installed = sum(1 for s in statuses if s["installed"])
+    lines.append(f"Tools: {installed}/{len(statuses)} installed")
+    missing = [s["name"] for s in statuses if not s["installed"]]
+    if missing:
+        lines.append(f"  not found: {', '.join(missing)}")
+
+    lines.append("")
+    lines.append(f"Docker sandbox: {'enabled (DEXTER_SANDBOX=1)' if sandbox_enabled() else 'disabled'}")
+    lines.append(f"  docker available: {docker_available()}")
+    lines.append(f"  image built:      {image_exists()}")
+
+    lines.append("")
+    lines.append(pool_status())
+
+    lines.append("")
+    authorized = list_authorized()
+    lines.append(f"Authorized targets: {len(authorized)}")
+
+    return "\n".join(lines)
 
 
 def markdown_report(run: dict) -> str:
@@ -390,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
             ok, _ = build_image(on_line=print, with_browser=args.with_browser)
             print("\nBuild succeeded." if ok else "\nBuild FAILED — see output above.")
             return 0 if ok else 1
+    if args.command == "doctor":
+        print(run_doctor())
+        return 0
     if args.command == "cache":
         if args.action == "status":
             entries = len(verify_cache._load())
