@@ -88,3 +88,15 @@ def test_run_doctor_reports_tool_counts(monkeypatch, tmp_path):
     output = run_doctor()
 
     assert re.search(r"Tools: \d+/\d+ installed", output)
+
+
+def test_timeout_flag_sets_env_var(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("dexter.loop.run_adapters", lambda target, on_tool=None: [])
+    monkeypatch.setenv("DEXTER_HOME", str(tmp_path / ".dexter"))
+    monkeypatch.delenv("DEXTER_TOOL_TIMEOUT", raising=False)
+
+    main(["-n", "--target", str(tmp_path), "--run-name", "timeout-test", "--timeout", "45"])
+
+    import os
+    assert os.environ["DEXTER_TOOL_TIMEOUT"] == "45"
+    del os.environ["DEXTER_TOOL_TIMEOUT"]

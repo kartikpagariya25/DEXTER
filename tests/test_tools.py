@@ -598,3 +598,23 @@ def test_excluded_dirs_includes_extra_from_env(monkeypatch):
 def test_excluded_dirs_with_no_env_is_just_the_base_list(monkeypatch):
     monkeypatch.delenv("DEXTER_EXTRA_EXCLUDE_DIRS", raising=False)
     assert tools.excluded_dirs() == tools.EXCLUDED_DIRS
+
+
+def test_effective_timeout_caps_down(monkeypatch):
+    monkeypatch.setenv("DEXTER_TOOL_TIMEOUT", "30")
+    assert tools._effective_timeout(300) == 30
+
+
+def test_effective_timeout_never_raises(monkeypatch):
+    monkeypatch.setenv("DEXTER_TOOL_TIMEOUT", "300")
+    assert tools._effective_timeout(60) == 60
+
+
+def test_effective_timeout_unset_is_passthrough(monkeypatch):
+    monkeypatch.delenv("DEXTER_TOOL_TIMEOUT", raising=False)
+    assert tools._effective_timeout(120) == 120
+
+
+def test_effective_timeout_ignores_garbage_value(monkeypatch):
+    monkeypatch.setenv("DEXTER_TOOL_TIMEOUT", "not-a-number")
+    assert tools._effective_timeout(120) == 120
