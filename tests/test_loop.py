@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from dexter.loop import run_savr
+from dexter.loop import _redact_secret, _redact_secrets, run_savr
 
 
 @pytest.fixture(autouse=True)
@@ -215,3 +215,32 @@ def test_github_fetch_temp_dir_kept_when_env_set(tmp_path: Path, monkeypatch):
     run_savr(["https://github.com/owner/repo"], "", "standard", "cleanup-test2")
 
     assert fake_repo_dir.exists()
+
+
+def test_redact_secret_keeps_short_prefix_and_suffix():
+    value = "sk_live_1234567890abcdef"
+    redacted = _redact_secret(value)
+    assert redacted.startswith(value[:4])
+    assert redacted.endswith(value[-2:])
+    assert "*" in redacted
+    assert value[6:-2] not in redacted  # the masked middle isn't recoverable
+    assert len(redacted) == len(value)
+
+
+def test_redact_secret_fully_masks_short_values():
+    assert _redact_secret("abcd1234") == "********"
+
+
+def test_redact_secrets_only_touches_secret_titles():
+    from dexter.models import Finding
+
+    secret = Finding(title="Hard-coded secret", severity="high", category="secrets",
+                      description="d", evidence="sk_live_1234567890abcdef", remediation="r")
+    other = Finding(title="TLS verification disabled", severity="medium", category="tls",
+                     description="d", evidence="verify=False", remediation="r")
+
+    _redact_secrets([secret, other])
+
+    assert secret.evidence.startswith("sk_l")
+    assert "*" in secret.evidence
+    assert other.evidence == "verify=False"
