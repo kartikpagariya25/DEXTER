@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import secrets
 import sys
@@ -17,8 +18,8 @@ from .dashboard import Theme, launch, _rule, _width
 from .env_file import load_env
 from .loop import insight_summary, run_savr
 from .provider_pool import pool_status
-from .report import generate_human_report
-from .sandbox import build_image, docker_available, image_exists
+from .report import generate_human_report, generate_sarif_report
+from .sandbox import build_image, docker_available, image_exists, sandbox_enabled
 from .storage import data_dir, load_run, save_run, safe_run_id
 from .tools import is_live_target, run_single_exploit, tool_status
 
@@ -35,6 +36,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scan-mode", choices=["quick", "standard"], default="standard")
     parser.add_argument("--non-interactive", "-n", action="store_true")
     parser.add_argument("--run-name", default="")
+    parser.add_argument("--fail-on", choices=["critical", "high", "medium", "low", "none"], default="low",
+                         help="Exit 1 only if a finding at or above this severity exists (CI gating). "
+                              "'none' always exits 0. Default 'low' matches the old any-finding-fails behavior, "
+                              "but never counts an informational notice like an auth-skip marker.")
+    parser.add_argument("--timeout", type=int, default=None,
+                         help="Cap every tool's own subprocess timeout at this many seconds (DEXTER_TOOL_TIMEOUT). "
+                              "Only ever lowers a tool's timeout, never raises it above what the adapter requested.")
     subparsers = parser.add_subparsers(dest="command")
     subparsers.add_parser("wakeupdexter", help="Launch the interactive Dexter command center")
     view = subparsers.add_parser("view", help="Open a local run viewer")
@@ -44,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--no-open", action="store_true")
     report = subparsers.add_parser("report", help="Export a run report")
     report.add_argument("run", nargs="?")
-    report.add_argument("--format", choices=["json", "markdown", "human"], default="markdown")
+    report.add_argument("--format", choices=["json", "markdown", "human", "sarif"], default="markdown")
     report.add_argument("--output", type=Path)
     config = subparsers.add_parser("config", help="Show local configuration location")
     config.add_argument("action", choices=["path"], default="path")
@@ -63,7 +71,34 @@ def build_parser() -> argparse.ArgumentParser:
     sandbox_cmd.add_argument("--with-browser", action="store_true", help="Also install Chromium + agent-browser (adds ~20-30 min; skip unless you need browser-driven checks)")
     cache_cmd = subparsers.add_parser("cache", help="Manage the agentic-verify cache (avoids re-spending LLM calls on unchanged findings)")
     cache_cmd.add_argument("action", choices=["status", "clear"])
+    subparsers.add_parser("doctor", help="One-shot environment check: Python/Dexter version, installed tools, Docker sandbox, LLM keys, authorized targets")
     return parser
+
+
+def run_doctor() -> str:
+    import sys as _sys
+    lines = [f"Dexter {__version__}  (Python {_sys.version.split()[0]})", ""]
+
+    statuses = tool_status()
+    installed = sum(1 for s in statuses if s["installed"])
+    lines.append(f"Tools: {installed}/{len(statuses)} installed")
+    missing = [s["name"] for s in statuses if not s["installed"]]
+    if missing:
+        lines.append(f"  not found: {', '.join(missing)}")
+
+    lines.append("")
+    lines.append(f"Docker sandbox: {'enabled (DEXTER_SANDBOX=1)' if sandbox_enabled() else 'disabled'}")
+    lines.append(f"  docker available: {docker_available()}")
+    lines.append(f"  image built:      {image_exists()}")
+
+    lines.append("")
+    lines.append(pool_status())
+
+    lines.append("")
+    authorized = list_authorized()
+    lines.append(f"Authorized targets: {len(authorized)}")
+
+    return "\n".join(lines)
 
 
 def markdown_report(run: dict) -> str:
@@ -340,6 +375,8 @@ def main(argv: list[str] | None = None) -> int:
             content = __import__("json").dumps(run, indent=2)
         elif args.format == "human":
             content = generate_human_report(run)
+        elif args.format == "sarif":
+            content = generate_sarif_report(run)
         else:
             content = markdown_report(run)
         if args.output:
@@ -386,6 +423,9 @@ def main(argv: list[str] | None = None) -> int:
             ok, _ = build_image(on_line=print, with_browser=args.with_browser)
             print("\nBuild succeeded." if ok else "\nBuild FAILED — see output above.")
             return 0 if ok else 1
+    if args.command == "doctor":
+        print(run_doctor())
+        return 0
     if args.command == "cache":
         if args.action == "status":
             entries = len(verify_cache._load())
@@ -406,6 +446,8 @@ def main(argv: list[str] | None = None) -> int:
         for finding in findings:
             print(f"[{finding.severity.upper()}] {finding.title}\n  evidence: {finding.evidence}")
         return 1 if findings else 0
+    if args.timeout is not None:
+        os.environ["DEXTER_TOOL_TIMEOUT"] = str(args.timeout)
     targets = list(args.target or [])
     if args.target_list:
         targets.extend(line.strip() for line in args.target_list.read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#"))
@@ -435,7 +477,17 @@ def main(argv: list[str] | None = None) -> int:
     print(_rule(w))
     if not args.non_interactive:
         print(f"full report: {Theme.white}dexter view {run_id}{Theme.reset}")
-    return 1 if run.findings else 0
+    return 1 if _exceeds_fail_on(run.findings, args.fail_on) else 0
+
+
+SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+
+
+def _exceeds_fail_on(findings: list, threshold: str) -> bool:
+    if threshold == "none":
+        return False
+    cutoff = SEVERITY_RANK[threshold]
+    return any(SEVERITY_RANK.get(f.severity, 0) >= cutoff for f in findings)
 
 
 VERIFICATION_ICON = {"verified": "✓", "needs-manual-review": "?", "false-positive-suspected": "~"}

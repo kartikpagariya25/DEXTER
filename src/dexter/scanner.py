@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from pathlib import Path
 from urllib.parse import urlparse
 
 from .models import Finding
+from .tools import excluded_dirs
 
 TEXT_EXTENSIONS = {".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rb", ".php", ".cs", ".yaml", ".yml", ".json", ".env", ".conf"}
 # A file literally named ".env" (or ".env.local", ".env.production", etc.) has
@@ -78,9 +80,35 @@ DOTENV_SECRET_RULE = (
 )
 
 
+def _dexterignore_patterns(root: Path) -> list[str]:
+    """Extra scan-path excludes from a `.dexterignore` file at the target
+    root, one glob pattern per line (matched against the file's path
+    relative to root), same idea as .gitignore but far simpler — no
+    negation, no directory-only markers. Missing file -> no extra patterns."""
+    ignore_file = root / ".dexterignore"
+    if not ignore_file.is_file():
+        return []
+    try:
+        lines = ignore_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+    except OSError:
+        return []
+    return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+
+
+def _dexterignore_matches(rel_posix: str, patterns: list[str]) -> bool:
+    return any(
+        fnmatch.fnmatch(rel_posix, pattern) or fnmatch.fnmatch(rel_posix, pattern.rstrip("/") + "/*")
+        for pattern in patterns
+    )
+
+
 def scan_source(root: Path) -> list[Finding]:
     findings: list[Finding] = []
-    ignored = {".git", "node_modules", "venv", ".venv", "__pycache__"}
+    # Shared with tools.py's external-adapter exclude list, so the local
+    # rule scanner and Semgrep/Bandit/etc. skip exactly the same directories
+    # instead of drifting apart (it used to miss dist/build/site-packages).
+    ignored = set(excluded_dirs())
+    dexterignore = _dexterignore_patterns(root)
     for path in root.rglob("*"):
         # Check the ignore list and extension BEFORE touching the filesystem
         #  (is_file() below calls stat(), which raises OSError on a broken
@@ -89,6 +117,8 @@ def scan_source(root: Path) -> list[Finding]:
         # first means a broken link inside an ignored dir like venv/ never
         # reaches stat() at all.
         if any(part in ignored for part in path.parts) or not _is_scannable(path):
+            continue
+        if dexterignore and _dexterignore_matches(path.relative_to(root).as_posix(), dexterignore):
             continue
         try:
             if not path.is_file():

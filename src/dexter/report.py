@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .provider_pool import call_llm
@@ -60,3 +61,62 @@ def generate_human_report(run: dict[str, Any]) -> str:
         return _fallback_human_report(run, reason=result.error)
     suffix = "\n\n(generated via local fallback model)" if result.provider == "local" else ""
     return result.text + suffix
+
+
+SARIF_LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
+
+
+def generate_sarif_report(run: dict[str, Any]) -> str:
+    """SARIF 2.1.0, for GitHub code scanning (upload-sarif action) and other
+    CI tools that consume it. Rules are derived from the finding titles
+    actually present in this run — SARIF wants every result's ruleId backed
+    by a rule definition, so this builds one rule per distinct title."""
+    findings = run.get("findings", [])
+    rule_ids: dict[str, str] = {}
+    rules: list[dict[str, Any]] = []
+    for f in findings:
+        title = f["title"]
+        if title in rule_ids:
+            continue
+        rule_id = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-").lower() or "finding"
+        rule_ids[title] = rule_id
+        rules.append({
+            "id": rule_id,
+            "name": title,
+            "shortDescription": {"text": title},
+            "fullDescription": {"text": f.get("description", title)},
+            "helpUri": "",
+            "properties": {"category": f.get("category", "")},
+        })
+
+    results = []
+    for f in findings:
+        uri = (f.get("file") or "").replace("\\", "/")
+        region = {"startLine": f["line"]} if f.get("line") else {"startLine": 1}
+        results.append({
+            "ruleId": rule_ids[f["title"]],
+            "level": SARIF_LEVEL.get(f["severity"], "warning"),
+            "message": {"text": f.get("description") or f["title"]},
+            "locations": [{
+                "physicalLocation": {
+                    "artifactLocation": {"uri": uri or "unknown"},
+                    "region": region,
+                }
+            }] if uri else [],
+        })
+
+    sarif = {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{
+            "tool": {
+                "driver": {
+                    "name": "Dexter",
+                    "informationUri": "https://github.com/kartikpagariya25/DEXTER",
+                    "rules": rules,
+                }
+            },
+            "results": results,
+        }],
+    }
+    return json.dumps(sarif, indent=2)

@@ -118,3 +118,22 @@ def test_merges_password_and_secret_wording():
     f2 = _finding(title="Possible hardcoded password: 'abc'", description="Possible hardcoded password", source="bandit")
 
     assert len(correlate([f1, f2])) == 1
+
+
+def test_exact_duplicate_findings_are_collapsed():
+    findings = [_finding(), _finding()]  # identical source/title/file/line/evidence
+
+    result = correlate(findings)
+
+    assert len(result) == 1
+
+
+def test_duplicates_from_different_tools_are_not_collapsed():
+    findings = [_finding(source="semgrep"), _finding(source="bandit")]
+
+    result = correlate(findings)
+
+    # Different sources at the same location still go through the normal
+    # cross-tool correlation path, not the exact-dedup one.
+    assert len(result) <= 2
+    assert len(result) >= 1

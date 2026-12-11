@@ -206,3 +206,38 @@ def test_scan_contract_escalates_unsecured_admin_endpoint(tmp_path: Path):
     admin_finding = next(f for f in findings if f.title == "Administrative endpoint has no function-level authorization")
     assert admin_finding.severity == "critical"
     assert any(f.title == "Undocumented public API operation" for f in findings)
+
+
+def test_dist_and_build_dirs_are_skipped(tmp_path: Path):
+    # Regression: scan_source() used to keep its own hardcoded ignore list,
+    # separate from tools.py's EXCLUDED_DIRS, and it was missing dist/build/
+    # site-packages — so a bundled JS build or a vendored Python package could
+    # get scanned and flagged even though the external tool adapters skip it.
+    (tmp_path / "dist").mkdir()
+    (tmp_path / "dist" / "bundle.js").write_text('const JWT_SECRET = "supersecretkey123";\n', encoding="utf-8")
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "app.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert findings == []
+
+
+def test_dexterignore_excludes_matching_paths(tmp_path: Path):
+    (tmp_path / "legacy").mkdir()
+    (tmp_path / "legacy" / "old.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+    (tmp_path / "keep.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+    (tmp_path / ".dexterignore").write_text("legacy/*\n", encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].file.endswith("keep.py")
+
+
+def test_no_dexterignore_file_scans_everything(tmp_path: Path):
+    (tmp_path / "a.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert len(findings) == 1

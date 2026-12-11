@@ -77,12 +77,27 @@ def _which(binary: str) -> str | None:
     return shutil.which(binary)
 
 
+def _effective_timeout(requested: int) -> int:
+    """DEXTER_TOOL_TIMEOUT, when set, caps every tool's subprocess timeout —
+    useful in CI to keep a single slow tool from blowing the whole job's time
+    budget. It only ever lowers the timeout a caller asked for, never raises
+    it above what the adapter itself requested."""
+    cap = os.environ.get("DEXTER_TOOL_TIMEOUT", "")
+    if not cap:
+        return requested
+    try:
+        return min(requested, int(cap))
+    except ValueError:
+        return requested
+
+
 def _run(cmd: list[str], timeout: int = 300) -> tuple[int, str, str]:
     """Run a tool command. If a sandbox is active for this run (DEXTER_SANDBOX=1
     and loop.py opened one for the current target), the command is executed
     inside that container instead of on the host — any argument that points
     inside the sandboxed target directory is rewritten to /workspace first.
     Otherwise this behaves exactly as before (host subprocess)."""
+    timeout = _effective_timeout(timeout)
     label = cmd[0] if cmd else "tool"
     box = sandbox.get_active()
     if box is not None:
@@ -133,11 +148,21 @@ def _snippet(path: str | None, line: int | None) -> str:
 EXCLUDED_DIRS = [".git", "node_modules", "venv", ".venv", "__pycache__", "dist", "build", "site-packages"]
 
 
+def excluded_dirs() -> list[str]:
+    """EXCLUDED_DIRS plus any extra directory names from DEXTER_EXTRA_EXCLUDE_DIRS
+    (comma-separated), e.g. DEXTER_EXTRA_EXCLUDE_DIRS=vendor,coverage. Read
+    lazily (not baked in at import time) so it still works mid-process and is
+    easy to test."""
+    extra = os.environ.get("DEXTER_EXTRA_EXCLUDE_DIRS", "")
+    extra_dirs = [d.strip() for d in extra.split(",") if d.strip()]
+    return EXCLUDED_DIRS + extra_dirs
+
+
 def run_semgrep(target: str) -> list[Finding]:
     if not _which("semgrep"):
         return []
     exclude_args = []
-    for d in EXCLUDED_DIRS:
+    for d in excluded_dirs():
         exclude_args += ["--exclude", d]
     _, out, _ = _run(["semgrep", "--config=auto", "--json", "--quiet", "--timeout", "120", *exclude_args, target], timeout=240)
     data = _parse_json(out)
@@ -178,7 +203,7 @@ def _bandit_code(code_lines: list[str]) -> str:
 def run_bandit(target: str) -> list[Finding]:
     if not _which("bandit"):
         return []
-    _, out, _ = _run(["bandit", "-r", target, "-f", "json", "-q", "-x", ",".join(EXCLUDED_DIRS)], timeout=180)
+    _, out, _ = _run(["bandit", "-r", target, "-f", "json", "-q", "-x", ",".join(excluded_dirs())], timeout=180)
     data = _parse_json(out)
     if data is None:
         return []

@@ -80,12 +80,31 @@ def _merge_cluster(cluster: list[Finding]) -> Finding:
     return primary
 
 
+def _dedupe_exact(findings: list[Finding]) -> list[Finding]:
+    """Drops byte-for-byte duplicate findings (same source, title, file,
+    line, evidence) before correlation runs. This is distinct from
+    correlate()'s own same-tool-same-location passthrough below, which is
+    about not merging two genuinely different findings that happen to share
+    a line — this only removes true duplicates, e.g. a tool that reports
+    the identical match twice because two of its own rules both fired."""
+    seen: set[tuple] = set()
+    deduped: list[Finding] = []
+    for finding in findings:
+        key = (finding.source, finding.title, finding.file, finding.line, finding.evidence)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(finding)
+    return deduped
+
+
 def correlate(findings: list[Finding]) -> list[Finding]:
     """Merges findings from different tools describing the same underlying
     issue at the same location. Deliberately deterministic, not LLM-driven —
     this is a mechanical matching problem (same file, same line, related
     topic), and a rule-based implementation is faster, free, and can't
     hallucinate a merge that shouldn't happen."""
+    findings = _dedupe_exact(findings)
     by_location: dict[tuple[str, int], list[Finding]] = {}
     unlocated: list[Finding] = []
     for finding in findings:
@@ -245,6 +264,25 @@ def _verify(finding: Finding, on_step: StageCallback | None = None) -> None:
     finding.validated = finding.verification == "verified"
 
 
+def _redact_secret(value: str) -> str:
+    """Partially mask a raw secret value: keep enough to recognize/search for
+    it, hide the rest. Verification already ran by the time this is called,
+    so it never sees the masked form — only the saved run / reports do."""
+    if len(value) <= 8:
+        return "*" * len(value)
+    return f"{value[:4]}{'*' * (len(value) - 6)}{value[-2:]}"
+
+
+def _redact_secrets(findings: list[Finding]) -> None:
+    """Mask raw secret values in Finding.evidence for secret-category
+    findings, in place, after verification/refine have already used the real
+    value — so the report, the saved run.json, and anything derived from
+    them (SARIF, the LLM analyst summary) never carry the actual credential."""
+    for finding in findings:
+        if finding.title in SECRET_LIKE_TITLES and finding.evidence:
+            finding.evidence = _redact_secret(finding.evidence)
+
+
 def _refine_once(finding: Finding, keywords: list[str]) -> bool:
     if finding.verification != "needs-manual-review" or not keywords:
         return False
@@ -332,6 +370,8 @@ def run_savr(
                     changed = True
             if not changed:
                 break
+
+    _redact_secrets(run.findings)
 
     stage("report")
     run.summary = enrich([finding.to_dict() for finding in run.findings], instructions)
