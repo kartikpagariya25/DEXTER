@@ -17,7 +17,7 @@ from .dashboard import Theme, launch, _rule, _width
 from .env_file import load_env
 from .loop import insight_summary, run_savr
 from .provider_pool import pool_status
-from .report import generate_human_report
+from .report import generate_human_report, generate_sarif_report
 from .sandbox import build_image, docker_available, image_exists, sandbox_enabled
 from .storage import data_dir, load_run, save_run, safe_run_id
 from .tools import is_live_target, run_single_exploit, tool_status
@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     view.add_argument("--no-open", action="store_true")
     report = subparsers.add_parser("report", help="Export a run report")
     report.add_argument("run", nargs="?")
-    report.add_argument("--format", choices=["json", "markdown", "human"], default="markdown")
+    report.add_argument("--format", choices=["json", "markdown", "human", "sarif"], default="markdown")
     report.add_argument("--output", type=Path)
     config = subparsers.add_parser("config", help="Show local configuration location")
     config.add_argument("action", choices=["path"], default="path")
@@ -371,6 +371,8 @@ def main(argv: list[str] | None = None) -> int:
             content = __import__("json").dumps(run, indent=2)
         elif args.format == "human":
             content = generate_human_report(run)
+        elif args.format == "sarif":
+            content = generate_sarif_report(run)
         else:
             content = markdown_report(run)
         if args.output:
