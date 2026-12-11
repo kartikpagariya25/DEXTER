@@ -221,3 +221,23 @@ def test_dist_and_build_dirs_are_skipped(tmp_path: Path):
     findings = scan_source(tmp_path)
 
     assert findings == []
+
+
+def test_dexterignore_excludes_matching_paths(tmp_path: Path):
+    (tmp_path / "legacy").mkdir()
+    (tmp_path / "legacy" / "old.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+    (tmp_path / "keep.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+    (tmp_path / ".dexterignore").write_text("legacy/*\n", encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert len(findings) == 1
+    assert findings[0].file.endswith("keep.py")
+
+
+def test_no_dexterignore_file_scans_everything(tmp_path: Path):
+    (tmp_path / "a.py").write_text('JWT_SECRET = "supersecretkey123"\n', encoding="utf-8")
+
+    findings = scan_source(tmp_path)
+
+    assert len(findings) == 1
