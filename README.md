@@ -409,10 +409,10 @@ Every blocking operation — an external tool subprocess, an LLM round-trip — 
 
 | Name | Role |
 |---|---|
-| Kartik R. Pagariya | — |
-| Vikrant K. Kadam | — |
-| Aditya U. Dengale | — |
-| Pranali D. Yelavikar | — |
+| Kartik R. Pagariya | AI Developer |
+| Vikrant K. Kadam | Backend Engineer |
+| Aditya U. Dengale | DevOps Lead |
+| Pranali D. Yelavikar | Fullstack Lead|
 | Dr. Parikshit Mahalle | Project Guide |
 
 **VIT — AI & Data Science, Final Year Project**
